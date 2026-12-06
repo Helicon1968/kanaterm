@@ -367,6 +367,17 @@ function notifyReorder() {
   window.ptyApi.reorderTabs(tabIdsInOrder());
 }
 
+// 右クリックメニューの「最終使用順に並べ替え」。順番は main が決める
+window.ptyApi.onSortTabs(({ order }) => {
+  for (const id of order) {
+    const t = tabs.get(id);
+    if (t) tabList.appendChild(t.tabEl);
+  }
+  notifyReorder();
+  const active = tabs.get(activeTabId);
+  if (active) active.tabEl.scrollIntoView({ block: 'nearest' });
+});
+
 // before=true: targetの手前に挿入 / before=false: targetの直後に挿入
 // (targetが最後の行で after を指定すると、そのまま末尾へ移動する)
 function reorderTab(draggedId, targetId, before) {

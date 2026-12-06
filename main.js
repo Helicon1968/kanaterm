@@ -120,7 +120,13 @@ function main() {
         .filter((id) => tabs.has(id))
         .map((id) => {
           const t = tabs.get(id);
-          return { id, cwd: t.cwd, color: t.color || null, title: t.title || null };
+          return {
+            id,
+            cwd: t.cwd,
+            color: t.color || null,
+            title: t.title || null,
+            lastActiveAt: t.lastActiveAt,
+          };
         }),
       settings,
       activeTabId,
@@ -154,7 +160,10 @@ function main() {
       env: shellEnv(),
     });
 
-    ptyProcess.onData((data) => send('pty:data', { tabId, data }));
+    ptyProcess.onData((data) => {
+      send('pty:data', { tabId, data });
+      markActive(tabId);
+    });
     ptyProcess.onExit(({ exitCode }) => {
       const t = tabs.get(tabId);
       if (t) t.exited = true; // 死んだPTYへの書き込みを避けるための目印
@@ -165,7 +174,50 @@ function main() {
     return ptyProcess;
   }
 
-  function addTab(tabId, cwd, { color = null, title = null, activate = true } = {}) {
+  // --- 最終使用時刻 ---------------------------------------------------------
+  //
+  // 「最終使用順に並べ替え」で使う。基準は出力があった時刻。
+  // ただし起動直後のプロンプト表示など、利用者が何もしていないのに出る出力で
+  // 更新すると、再起動のたびに全タブが同じ時刻になって並べ替えの意味が無くなる。
+  // そこで、起動後にそのタブへ利用者が入力してからの出力だけを数える。
+
+  // 端末が自動で返す応答(カーソル位置・フォーカス・端末の種類の問い合わせへの返答)。
+  // xterm.js が入力と同じ経路で送るので、これだけの入力は利用者の操作とみなさない。
+  const RE_TERMINAL_REPLY = /\x1b\[\d+;\d+R|\x1b\[[IO]|\x1b\[[?>][\d;]*c|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g;
+  // 出力のたびに保存を予約しないよう、記録の保存はこの間隔に1回までにする
+  const LAST_ACTIVE_SAVE_INTERVAL_MS = 60 * 1000;
+
+  function isUserInput(data) {
+    return data.replace(RE_TERMINAL_REPLY, '').length > 0;
+  }
+
+  function markActive(tabId) {
+    const t = tabs.get(tabId);
+    if (!t || !t.userInputSeen) return;
+    const now = Date.now();
+    const previous = t.lastActiveAt;
+    t.lastActiveAt = now;
+    if (previous === null || now - previous >= LAST_ACTIVE_SAVE_INTERVAL_MS) scheduleSave();
+  }
+
+  /** 最終使用時刻の新しい順。記録の無いタブは今の順のまま末尾へ */
+  function tabOrderByLastActive() {
+    return tabOrder
+      .map((id, index) => ({ id, index, at: tabs.get(id)?.lastActiveAt ?? null }))
+      .sort((a, b) => {
+        if (a.at === b.at) return a.index - b.index;
+        if (a.at === null) return 1;
+        if (b.at === null) return -1;
+        return b.at - a.at;
+      })
+      .map(({ id }) => id);
+  }
+
+  function addTab(
+    tabId,
+    cwd,
+    { color = null, title = null, lastActiveAt = null, activate = true } = {},
+  ) {
     const resolvedCwd = resolveCwd(cwd);
     if (cwd && resolvedCwd !== cwd) {
       log.warn('cwdが見つからないためホームで開きます', { tabId, 要求: cwd, 実際: resolvedCwd });
@@ -186,6 +238,8 @@ function main() {
       color,
       title,
       exited: ptyProcess === null,
+      lastActiveAt,
+      userInputSeen: false,
     });
     tabOrder.push(tabId);
     scheduleSave();
@@ -226,7 +280,9 @@ function main() {
 
   function writeToTab(tabId, data) {
     const t = tabs.get(tabId);
-    if (t && t.ptyProcess && !t.exited) t.ptyProcess.write(data);
+    if (!t || !t.ptyProcess || t.exited) return;
+    if (!t.userInputSeen && isUserInput(data)) t.userInputSeen = true;
+    t.ptyProcess.write(data);
   }
 
   // --- ログ ----------------------------------------------------------------
@@ -364,7 +420,12 @@ function main() {
         // 通常の起動。前回の記録からタブを作る。
         log.info('前回の状態を復元します', { タブ数: initial.tabs.length });
         for (const t of initial.tabs) {
-          addTab(t.id, t.cwd, { color: t.color, title: t.title, activate: false });
+          addTab(t.id, t.cwd, {
+            color: t.color,
+            title: t.title,
+            lastActiveAt: t.lastActiveAt,
+            activate: false,
+          });
         }
         setActiveTab(tabs.has(initial.activeTabId) ? initial.activeTabId : tabOrder[0]);
       } else {
@@ -616,6 +677,12 @@ function main() {
         },
         rename: () => send('tab:request-rename', { tabId }),
         closeTab: () => send('tab:request-close', { tabId }),
+        // 並びはレンダラーのDOMが正なので、順番だけ渡して並べ替えてもらう。
+        // 並べ替えた結果は tab:reorder で戻ってきて保存される。
+        sortByLastActive: () => {
+          send('tabs:sort', { order: tabOrderByLastActive() });
+          log.info('最終使用順に並べ替えました', { タブ数: tabs.size });
+        },
       },
     });
     Menu.buildFromTemplate(template).popup({ window: mainWindow });

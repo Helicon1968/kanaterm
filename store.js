@@ -60,6 +60,7 @@ function createStore(userDataDir, log = NULL_LOG) {
         cwd: typeof t.cwd === 'string' ? t.cwd : defaultCwd(),
         color: typeof t.color === 'string' ? t.color : null,
         title: typeof t.title === 'string' && t.title ? t.title : null,
+        lastActiveAt: Number.isFinite(t.lastActiveAt) ? t.lastActiveAt : null,
       }));
     if (tabs.length === 0) {
       log.warn('state.json のタブがすべて不正だったため既定値で開始します');

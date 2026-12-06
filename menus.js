@@ -86,6 +86,9 @@ function buildTabMenuTemplate({ tabColor, actions }) {
     },
     { label: '名前を変更', click: actions.rename },
     { type: 'separator' },
+    // このタブだけでなく、すべてのタブが対象。選んだ時に一度だけ並べ替える
+    { label: 'すべてのタブを最終使用順に並べ替え', click: actions.sortByLastActive },
+    { type: 'separator' },
     { label: '閉じる', click: actions.closeTab },
   ];
 }

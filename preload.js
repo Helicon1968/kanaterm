@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('ptyApi', {
     onRequestCloseTab: 'tab:request-close',
     onRequestRenameTab: 'tab:request-rename',
     onRequestPaste: 'tab:request-paste',
+    onSortTabs: 'tabs:sort',
     onData: 'pty:data',
     onExit: 'pty:exit',
     onSettingsInit: 'settings:init',
